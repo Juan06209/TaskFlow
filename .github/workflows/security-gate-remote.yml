@@ -66,7 +66,10 @@ jobs:
               { echo "project: ${GITHUB_REPOSITORY##*/}"; echo 'base_branch: main'; echo 'frameworks: []'; echo 'zap_active: false'; echo 'uses_llm: false';
                 echo 'handles_payments: false'; echo 'data_classes: [pii, credentials]'; echo 'exclude_paths: []'; echo 'accepted_risks: []'; } > "$P/.security-gate/project-config.yml"
             fi
+            # el contenedor corre como uid 10001; en Linux la carpeta de salida debe ser escribible por él
+            mkdir -p out/raw && chmod -R a+rwx out
             python lib/stage.py prep "$P" --framework "$FW" --no-report | tee "$RUNNER_TEMP/prep.json"
+            sudo chmod -R a+rwX out
             grep -q '"ok": true' "$RUNNER_TEMP/prep.json" || { echo "::error::prep falló (ver registro)"; echo "code=4" >> "$GITHUB_OUTPUT"; exit 0; }
             python lib/stage.py final "$P"
             code=$?
