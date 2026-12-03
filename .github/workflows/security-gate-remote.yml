@@ -60,7 +60,22 @@ jobs:
             code=$?
           else
             # modo sin IA: escáneres en Docker aislado (sin red, repo solo lectura) + veredicto + informe
-            python lib/stage.py prep "$P" --framework "$FW" --no-report || { echo "code=4" >> "$GITHUB_OUTPUT"; exit 0; }
+            # si el proyecto no trae configuración, se crea una mínima solo en el runner (no se commitea)
+            if [ ! -f "$P/.security-gate/project-config.yml" ]; then
+              mkdir -p "$P/.security-gate"
+              printf 'project: %s
+base_branch: main
+frameworks: []
+zap_active: false
+uses_llm: false
+handles_payments: false
+data_classes: [pii, credentials]
+exclude_paths: []
+accepted_risks: []
+' "${GITHUB_REPOSITORY##*/}" > "$P/.security-gate/project-config.yml"
+            fi
+            python lib/stage.py prep "$P" --framework "$FW" --no-report | tee "$RUNNER_TEMP/prep.json"
+            grep -q '"ok": true' "$RUNNER_TEMP/prep.json" || { echo "::error::prep falló (ver registro)"; echo "code=4" >> "$GITHUB_OUTPUT"; exit 0; }
             python lib/stage.py final "$P"
             code=$?
           fi
