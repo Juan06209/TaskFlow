@@ -63,16 +63,8 @@ jobs:
             # si el proyecto no trae configuración, se crea una mínima solo en el runner (no se commitea)
             if [ ! -f "$P/.security-gate/project-config.yml" ]; then
               mkdir -p "$P/.security-gate"
-              printf 'project: %s
-base_branch: main
-frameworks: []
-zap_active: false
-uses_llm: false
-handles_payments: false
-data_classes: [pii, credentials]
-exclude_paths: []
-accepted_risks: []
-' "${GITHUB_REPOSITORY##*/}" > "$P/.security-gate/project-config.yml"
+              { echo "project: ${GITHUB_REPOSITORY##*/}"; echo 'base_branch: main'; echo 'frameworks: []'; echo 'zap_active: false'; echo 'uses_llm: false';
+                echo 'handles_payments: false'; echo 'data_classes: [pii, credentials]'; echo 'exclude_paths: []'; echo 'accepted_risks: []'; } > "$P/.security-gate/project-config.yml"
             fi
             python lib/stage.py prep "$P" --framework "$FW" --no-report | tee "$RUNNER_TEMP/prep.json"
             grep -q '"ok": true' "$RUNNER_TEMP/prep.json" || { echo "::error::prep falló (ver registro)"; echo "code=4" >> "$GITHUB_OUTPUT"; exit 0; }
