@@ -1,0 +1,94 @@
+# Copiar a .github/workflows/security-gate-remote.yml del repositorio A REVISAR (el del cliente).
+# El código nunca sale de GitHub: se analiza en un runner efímero y solo se publica el informe CIFRADO con age.
+# Configuración en el repo del cliente:
+#   Variable  SG_AGE_PUBKEY            llave PÚBLICA age (age1...) de quien recibe el informe. Se genera con `age-keygen`; la privada nunca se sube.
+#   Secreto   SECURITY_GATE_REPO_TOKEN token de solo lectura al repo del agente (mejor: una GitHub App / deploy key).
+#   Secreto   CLAUDE_CODE_OAUTH_TOKEN  solo si se usa ai=true; debe ser de una cuenta del cliente, no la tuya.
+# Disparo: pestaña Actions > security-gate-remote > Run workflow, o API: POST /repos/{o}/{r}/actions/workflows/security-gate-remote.yml/dispatches
+name: security-gate-remote
+on:
+  workflow_dispatch:
+    inputs:
+      frameworks:
+        description: "Marcos ISO separados por coma (iso27001,iso27002,iso27017,iso27018,iso27701,iso27034)"
+        default: "iso27001"
+      ai:
+        description: "Usar IA (envía fragmentos a Anthropic). false = solo escáneres deterministas"
+        type: boolean
+        default: false
+      fail_on_block:
+        description: "Fallar el job si el semáforo bloquea"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read          # nada más: no escribe en el repo ni en PRs
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, path: project, persist-credentials: false }
+      - uses: actions/checkout@v4
+        with:
+          repository: Juan06209/security-gate
+          ssh-key: ${{ secrets.SECURITY_GATE_DEPLOY_KEY }}
+          path: security-gate
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Dependencias
+        run: |
+          pip install pyyaml playwright
+          sudo apt-get update -qq && sudo apt-get install -y -qq age
+      - name: Análisis
+        id: scan
+        working-directory: security-gate
+        env:
+          P: ${{ github.workspace }}/project
+          FW: ${{ inputs.frameworks }}
+          AI: ${{ inputs.ai }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          set +e
+          unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN
+          if [ "$AI" = "true" ]; then
+            npm install -g @anthropic-ai/claude-code
+            SG_FRAMEWORKS="$FW" ./run-headless.sh "$P" scan
+            code=$?
+          else
+            # modo sin IA: escáneres en Docker aislado (sin red, repo solo lectura) + veredicto + informe
+            python lib/stage.py prep "$P" --framework "$FW" --no-report || { echo "code=4" >> "$GITHUB_OUTPUT"; exit 0; }
+            python lib/stage.py final "$P"
+            code=$?
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
+      - name: Cifrar el informe (solo el dueño de la llave privada puede abrirlo)
+        if: always()
+        working-directory: security-gate
+        env:
+          PUB: ${{ vars.SG_AGE_PUBKEY }}
+        run: |
+          [ -n "$PUB" ] || { echo "::error::Falta la variable SG_AGE_PUBKEY: no se publica nada sin cifrar"; exit 1; }
+          tar czf - reports | age -r "$PUB" -o "$RUNNER_TEMP/informe.tar.gz.age"
+          rm -rf reports runs out    # no queda texto claro en el runner
+
+      - name: Publicar informe cifrado
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: informe-cifrado
+          path: ${{ runner.temp }}/informe.tar.gz.age
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Semáforo
+        run: |
+          case "${{ steps.scan.outputs.code }}" in
+            0) echo "Aprobado" ;;
+            1) echo "::warning::Sale con plan: hay hallazgos altos" ;;
+            *) echo "::warning::Bloquea o falló (código ${{ steps.scan.outputs.code }})"; [ "${{ inputs.fail_on_block }}" = "true" ] && exit 1 || true ;;
+          esac
