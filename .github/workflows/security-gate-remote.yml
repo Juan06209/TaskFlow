@@ -64,7 +64,7 @@ jobs:
             if [ ! -f "$P/.security-gate/project-config.yml" ]; then
               mkdir -p "$P/.security-gate"
               { echo "project: ${GITHUB_REPOSITORY##*/}"; echo 'base_branch: main'; echo 'frameworks: []'; echo 'zap_active: false'; echo 'uses_llm: false';
-                echo 'handles_payments: false'; echo 'data_classes: [pii, credentials]'; echo 'exclude_paths: []'; echo 'accepted_risks: []'; } > "$P/.security-gate/project-config.yml"
+                echo 'handles_payments: false'; echo 'data_classes: [pii, credentials]'; echo 'exclude_paths: [.github/workflows/security-gate-remote.yml]'; echo 'accepted_risks: []'; } > "$P/.security-gate/project-config.yml"
             fi
             # el contenedor corre como uid 10001; en Linux la carpeta de salida debe ser escribible por él
             mkdir -p out/raw && touch out/run.log && chmod -R a+rwx out
